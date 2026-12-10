@@ -1,0 +1,108 @@
+name: ساخت APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create Android project
+        run: |
+          mkdir -p android/app/src/main/java/ir/hokm/game android/app/src/main/assets android/app/src/main/res/drawable
+          cp "$(ls index.html hokm.html 2>/dev/null | head -n 1)" android/app/src/main/assets/index.html
+          cd android
+          cat > settings.gradle <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "hokm"
+          include ":app"
+          END
+          cat > app/build.gradle <<'END'
+          plugins { id "com.android.application" version "8.5.2" }
+          android {
+              namespace "ir.hokm.game"
+              compileSdk 34
+              defaultConfig {
+                  applicationId "ir.hokm.game"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+          END
+          cat > app/src/main/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="حکم" android:icon="@drawable/icon">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:theme="@android:style/Theme.Material.NoActionBar">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END
+          cat > app/src/main/res/drawable/icon.xml <<'END'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="100" android:viewportHeight="100">
+              <path android:fillColor="#0f4c5c" android:pathData="M50,0a50,50 0 1,0 0.1,0z"/>
+              <path android:fillColor="#e6b655" android:pathData="M50,18C58,34 80,43 80,60C80,76 62,79 54,69C55,76 58,80 63,83H37C42,80 45,76 46,69C38,79 20,76 20,60C20,43 42,34 50,18Z"/>
+          </vector>
+          END
+          cat > app/src/main/java/ir/hokm/game/MainActivity.java <<'END'
+          package ir.hokm.game;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setTextZoom(100);
+                  web.setWebChromeClient(new WebChromeClient());
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/index.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  moveTaskToBack(true);
+              }
+          }
+          END
+      - name: Build
+        run: gradle -p android assembleDebug --no-daemon
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk hokm.apk
+          gh release create "v${{ github.run_number }}" hokm.apk --title "حکم ${{ github.run_number }}" --notes "فایل hokm.apk را دانلود و نصب کنید."
